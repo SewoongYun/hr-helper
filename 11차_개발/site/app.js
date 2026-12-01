@@ -962,6 +962,31 @@
     return `<div class="scale-row"><span>${label}</span><div class="scale" role="img" aria-label="${label} 누적 비율 ${cuts.join(', ')}%">${parts}</div></div>`;
   }
 
+  // 한 개 바꾸기의 결과 부분. 입력할 때는 이 부분만 바꾼다(입력칸까지 다시 그리면 "1."처럼 쓰는 중인 소수점이 지워진다)
+  function convOutHtml(out, to) {
+    return `<b>${out ? fix2(out[1]) : '–'}</b><span>${to}등급 '평균' 열 값 (참고 추정)</span>`;
+  }
+  function convDetailHtml(out, from) {
+    return out ? `<div class="conv-range" aria-label="원 자료의 상·평균·하 열 값">
+            <div><small>상 (원 자료 표기)</small><strong>${fix2(out[0])}</strong></div>
+            <div><small>평균 (원 자료 표기)</small><strong>${fix2(out[1])}</strong></div>
+            <div><small>하 (원 자료 표기)</small><strong>${fix2(out[2])}</strong></div>
+          </div>
+          <p class="muted small" style="margin:8px 0 0">상·평균·하가 정확히 어떤 통계값인지는 원 자료 연구보고서로 아직 확인하지 못했습니다(검증 대기). 개인별 예측 범위나 유불리로 해석하지 마세요.</p>`
+      : `<p class="notice" style="margin-top:14px">1~${from} 사이의 값을 넣어 주세요.</p>`;
+  }
+  function renderConvResult() {
+    const c = state.conv;
+    const from = c.dir === '9to5' ? 9 : 5;
+    const to = c.dir === '9to5' ? 5 : 9;
+    const out = convert(c.dir, parseFloat(c.value));
+    const o = $('#convOut');
+    const d = $('#convDetail');
+    if (!o || !d) { renderConv(); return; }
+    o.innerHTML = convOutHtml(out, to);
+    d.innerHTML = convDetailHtml(out, from);
+  }
+
   function renderConv() {
     const c = state.conv;
     const from = c.dir === '9to5' ? 9 : 5;
@@ -999,16 +1024,10 @@
             <label class="sr-only" for="convValue">${from}등급 평균 (1~${from})</label>
             <input id="convValue" type="number" inputmode="decimal" step="0.01" min="1" max="${from}" value="${esc(c.value)}">
             <span class="arrow" aria-hidden="true">→</span>
-            <div class="conv-out" aria-live="polite"><b>${out ? fix2(out[1]) : '–'}</b><span>${to}등급 '평균' 열 값 (참고 추정)</span></div>
+            <div class="conv-out" id="convOut" aria-live="polite">${convOutHtml(out, to)}</div>
           </div>
           <p class="notice warn" style="margin-top:12px"><span>${CONV_NOTICE}</span></p>
-          ${out ? `<div class="conv-range" aria-label="원 자료의 상·평균·하 열 값">
-            <div><small>상 (원 자료 표기)</small><strong>${fix2(out[0])}</strong></div>
-            <div><small>평균 (원 자료 표기)</small><strong>${fix2(out[1])}</strong></div>
-            <div><small>하 (원 자료 표기)</small><strong>${fix2(out[2])}</strong></div>
-          </div>
-          <p class="muted small" style="margin:8px 0 0">상·평균·하가 정확히 어떤 통계값인지는 원 자료 연구보고서로 아직 확인하지 못했습니다(검증 대기). 개인별 예측 범위나 유불리로 해석하지 마세요.</p>`
-          : `<p class="notice" style="margin-top:14px">1~${from} 사이의 값을 넣어 주세요.</p>`}
+          <div id="convDetail">${convDetailHtml(out, from)}</div>
         </section>
         <section class="card card-pad">
           <h2>제도상 등급 비율</h2>
@@ -1171,7 +1190,7 @@
   views.conv.addEventListener('input', (ev) => {
     if (ev.target.id === 'convValue') {
       state.conv.value = ev.target.value;
-      keepFocus(views.conv, renderConv);
+      renderConvResult();
     } else if (ev.target.id === 'bulkInput') {
       state.conv.bulk = ev.target.value;
       state.conv.col = -1;
