@@ -10,7 +10,7 @@
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/toss/tossface/dist/tossface.css">
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=22">
 </head>
 <body>
 <div class="app">
@@ -39,6 +39,8 @@
       <button data-view="forms" title="폼 요약"><span class="tf" aria-hidden="true">📝</span><span class="lbl">폼 요약</span><span class="short">폼 요약</span></button>
       <p class="nav-label">자료</p>
       <button data-view="res" title="자료실"><span class="tf" aria-hidden="true">📁</span><span class="lbl">자료실</span><span class="short">자료실</span></button>
+      <p class="nav-label">관리</p>
+      <button data-view="admin" title="관리자: 업무·일정 고치기"><span class="tf" aria-hidden="true">⚙️</span><span class="lbl">관리자</span><span class="short">관리자</span></button>
     </nav>
 
     <div class="side-foot">
@@ -65,6 +67,7 @@
       <section id="view-subj" class="view" hidden></section>
       <section id="view-forms" class="view" hidden></section>
       <section id="view-res" class="view" hidden></section>
+      <section id="view-admin" class="view" hidden></section>
     </main>
     <footer class="foot">
       <p>대입 일정: 한국대학교육협의회 「2028학년도 대학입학전형기본사항」. '예정'으로 표시한 모의고사·수능 원서 일정은 발표되면 시트에서 고쳐 주세요.</p>
@@ -90,6 +93,7 @@
     <button data-view="grade"><span class="tf" aria-hidden="true">📊</span><b>학년 현황</b><small>반별 진행률</small></button>
     <button data-view="forms"><span class="tf" aria-hidden="true">📝</span><b>폼 요약</b><small>응답 수·날짜별 인원</small></button>
     <button data-view="res"><span class="tf" aria-hidden="true">📁</span><b>자료실</b><small>사이트·양식 링크</small></button>
+    <button data-view="admin"><span class="tf" aria-hidden="true">⚙️</span><b>관리자</b><small>업무·일정 고치기</small></button>
     <button data-open-settings><span class="tf" aria-hidden="true">🔗</span><b>시트 연결</b><small>학년 코드 넣기</small></button>
   </div>
   <form method="dialog"><button class="btn" style="width:100%;justify-content:center">닫기</button></form>
@@ -138,10 +142,10 @@
     if (m && !window.__hrReady) m.textContent = '사이트 파일을 불러오지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.';
   }, 6000);
 </script>
-<script src="config.js?v=21"></script>
-<script src="data.js?v=21"></script>
-<script src="grade.js?v=21"></script>
-<script src="recommend.js?v=21"></script>
-<script src="app.js?v=21"></script>
+<script src="config.js?v=22"></script>
+<script src="data.js?v=22"></script>
+<script src="grade.js?v=22"></script>
+<script src="recommend.js?v=22"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

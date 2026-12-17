@@ -1,5 +1,5 @@
 /*
- * 14차 회귀 테스트(13차 검사에 반 코드·연명부·생기부 점검·단계 개편·엑셀 내보내기 검사를 더했다) (브라우저에서 regression.html 을 열면 실행)
+ * 14차 회귀 테스트(13차 검사에 반 코드·연명부·생기부 점검·단계 개편·엑셀 내보내기·관리자 검사를 더했다) (브라우저에서 regression.html 을 열면 실행)
  *  - 서버(Code.gs): 모의 Google 환경(Properties·Cache·Lock·Drive·Docs·UrlFetch)에서 함수를 직접 부른다
  *  - 사이트(app.js): ../site/index.html?test&offline 를 숨은 iframe으로 열고 fetch를 모의 응답으로 바꾼다
  * 외부 AI나 실제 서버로는 아무 요청도 보내지 않는다. 학번·키 같은 값은 모두 가짜다.
@@ -142,6 +142,8 @@
       return {
         getRange: range, getLastRow: () => { for (let i = grid.length; i > 0; i--) if ((grid[i - 1] || []).some((v) => v !== '' && v != null)) return i; return 0; },
         getLastColumn: () => width(), setFrozenRows: () => {}, getName: () => name,
+        // 14차 관리자: 줄 넣기·지우기
+        insertRowAfter: (r) => { grid.splice(r, 0, []); }, deleteRow: (r) => { grid.splice(r - 1, 1); },
       };
     }
     const SpreadsheetApp = {
@@ -169,7 +171,7 @@
     .concat(Array.from({ length: 60 }, (_, i) => `${i + 61}쪽 가상대${i + 61} 자연계열 권장과목 안내: 수학 과학 교과를 위계에 맞게 이수하도록 권장과목을 제시함. ${'설명 '.repeat(20)}`))
     .concat(['끝줄 표시 가나다']).join('\n');
 
-  const FN_NAMES = ['saveStudentStep_', 'readStudentSteps_', 'readSettings_', 'classCheck_', 'readRoster_', 'saveRoster_', 'readSelfCheck_', 'saveSelfCheck_', 'saveCheck_', 'chat_','chatCountRequest_', 'runDigest_', 'retryDigest_', 'digestStatus_', 'cachedText_', 'searchChatFolder_', 'aiTest_', 'aiStatus_', 'chatThinkLevel_', 'useQuota_', 'digestInfo_'];
+  const FN_NAMES = ['adminCheck_', 'adminSave_', 'adminDelete_', 'saveStudentStep_', 'readStudentSteps_', 'readSettings_', 'classCheck_', 'readRoster_', 'saveRoster_', 'readSelfCheck_', 'saveSelfCheck_', 'saveCheck_', 'chat_','chatCountRequest_', 'runDigest_', 'retryDigest_', 'digestStatus_', 'cachedText_', 'searchChatFolder_', 'aiTest_', 'aiStatus_', 'chatThinkLevel_', 'useQuota_', 'digestInfo_'];
   function loadServer(src, env) {
     const names = Object.keys(env.globals);
     const ret = '\nreturn {' + FN_NAMES.map((n) => n + ': typeof ' + n + " === 'function' ? " + n + ' : undefined').join(', ') + '};';
@@ -547,6 +549,48 @@
       const ok = first.ok && other.ok && stale.ok === false && stale.conflict === true && stale.entry.state === 'na' && now.state === 'na';
       return [ok, `처음 저장 ${first.ok}, 다른 화면 저장 ${other.ok}, 옛 값으로 저장 시도 → conflict=${stale.conflict}, 시트 값=${now.state}`];
     }],
+    // ───── 14차 관리자: 코드 값은 모두 시험용 가짜 글자다
+    ['관리자(14차): 관리자 코드가 없거나 틀리면 막고(틀리면 지연), 맞으면 통과. 응답에 관리자 코드 글자를 넣지 않음', (S, env) => {
+      if (!S.adminCheck_) return [false, 'adminCheck_ 없음(관리자 기능 전 서버)'];
+      env.book = { 설정: [['항목', '값', '설명'], ['반 목록', '3-7', '']] };
+      const none = S.adminCheck_({ adminCode: 'x' }, S.readSettings_());
+      env.book.설정.push(['관리자 코드', 'test-only-admin', '']);
+      const st = S.readSettings_();
+      const wrong = S.adminCheck_({ adminCode: 'nope' }, st);
+      const right = S.adminCheck_({ adminCode: 'test-only-admin' }, st);
+      const save = S.adminSave_({ adminCode: 'nope', kind: 'tasks', isNew: true, item: { id: 'm03-09', month: '3', title: '가짜' } }, st);
+      const out = JSON.stringify([none, wrong, right, save]);
+      const ok = none.ok === false && /관리자 코드/.test(none.error) && wrong.ok === false && right.ok === true && save.ok === false
+        && env.sleeps.length >= 2 && !/test-only-admin/.test(out) && !env.book['업무'];
+      return [ok, `코드 없음 ${none.ok}, 틀림 ${wrong.ok}, 맞음 ${right.ok}, 틀린 코드로 저장 ${save.ok}, 지연 ${env.sleeps.length}번, 응답에 코드 ${/test-only-admin/.test(out) ? '있음' : '없음'}`];
+    }],
+    ['관리자(14차): 새 업무는 같은 달 마지막 줄 아래에, 수정은 그 줄만, 같은 ID 추가·없는 ID 수정·잘못된 날짜는 거절, 삭제는 그 줄만', (S, env) => {
+      if (!S.adminSave_) return [false, 'adminSave_ 없음(관리자 기능 전 서버)'];
+      const H = ['ID', '월', '분류', '시기', '기한', '업무', '세부 내용', '중요', '자료', '비고'];
+      env.book = {
+        설정: [['항목', '값', '설명'], ['관리자 코드', 'test-only-admin', '']],
+        업무: [H, ['m03-01', '3', '상담', '1주', '', '첫 업무', '', false, '', ''], ['m04-01', '4', '수시', '4월 중', '', '사월 업무', '', false, '', '']],
+        일정: [['ID', '시작일', '종료일', '시각', '일정', '구분', '중요', '비고']],
+      };
+      const st = S.readSettings_();
+      const A = { adminCode: 'test-only-admin' };
+      const add = S.adminSave_(Object.assign({ kind: 'tasks', isNew: true, item: { id: 'm03-02', month: '3', cat: '연수', title: '새 업무', detail: '=1+1 같은 글자', star: true, due: '2027-03-31' } }, A), st);
+      const dup = S.adminSave_(Object.assign({ kind: 'tasks', isNew: true, item: { id: 'm03-02', month: '3', title: '겹침' } }, A), st);
+      const edit = S.adminSave_(Object.assign({ kind: 'tasks', isNew: false, item: { id: 'm04-01', month: '4', cat: '수시', title: '고친 제목' } }, A), st);
+      const ghost = S.adminSave_(Object.assign({ kind: 'tasks', isNew: false, item: { id: 'm09-99', month: '9', title: '없음' } }, A), st);
+      let badDate = '';
+      try { S.adminSave_(Object.assign({ kind: 'tasks', isNew: true, item: { id: 'm05-01', month: '5', title: 'x', due: '내일' } }, A), st); } catch (e) { badDate = e.userMessage || e.message; }
+      const ev = S.adminSave_(Object.assign({ kind: 'events', isNew: true, item: { id: 'ev-t1', date: '2027-05-20', title: '연수 일정' } }, A), st);
+      const order = env.book['업무'].slice(1).map((r) => r[0]).join(',');
+      const row2 = env.book['업무'][2];
+      const editedTitle = env.book['업무'][3][5];
+      const del = S.adminDelete_(Object.assign({ kind: 'tasks', key: 'm03-01' }, A), st);
+      const after = env.book['업무'].slice(1).map((r) => r[0]).join(',');
+      const ok = add.ok && dup.ok === false && edit.ok && ghost.ok === false && /날짜/.test(badDate) && ev.ok
+        && order === 'm03-01,m03-02,m04-01' && row2[5] === '새 업무' && row2[6] === '=1+1 같은 글자' && row2[7] === true
+        && editedTitle === '고친 제목' && del.ok && after === 'm03-02,m04-01' && env.book['일정'][1][0] === 'ev-t1';
+      return [ok, `순서 ${order} → 삭제 뒤 ${after}, 같은 ID ${dup.ok}, 없는 ID ${ghost.ok}, 잘못된 날짜 「${badDate}」, 일정 추가 ${ev.ok}`];
+    }],
     // ───── 14차: 반 코드·연명부·생기부 점검. 코드 값은 모두 시험용 가짜 글자다
     ['반 코드(14차): 설정 탭 「반 코드 3-7」을 읽고, 반 코드가 정해진 반은 맞는 반 코드가 있어야 고침(없는 반은 예전처럼)', (S, env) => {
       if (!S.readSettings_ || !S.classCheck_) return [false, '반 코드 기능 없음(13차 이하 서버)'];
@@ -897,6 +941,51 @@
         && /^1,홍길동,1\/16,완료,할 일,할 일,할 일,할 일,해당 없음,/.test(lines[1]) && /"\[2026-12-11\] 성적표 확인, 정시 상담 예약 \(다음: 가군 후보 3곳\)"$/.test(lines[1])
         && /^2,김철수,0\/17,/.test(lines[2]);
       return [ok, `BOM ${csv.charCodeAt(0) === 0xFEFF}, 칸 ${head.length}개, 1번 줄 "${lines[1].slice(0, 46)}…"`];
+    }],
+    ['사이트(14차): 관리자 — 코드를 확인하면 업무를 추가·수정·삭제할 수 있고 화면 데이터에 바로 반영, 관리자 코드는 이 탭에만 둠', async (w) => {
+      const T = w.__hrTest;
+      if (!T.renderAdmin) return [false, 'renderAdmin 없음'];
+      const calls = mockFetch(w, (b) => {
+        if (b.action === 'adminCheck') return b.adminCode === 'test-only-admin' ? { ok: true, valid: true } : { ok: false, error: '관리자 코드가 맞지 않습니다.' };
+        if (b.action === 'adminSave') return { ok: true, item: b.item };
+        if (b.action === 'adminDelete') return { ok: true, key: b.key };
+        return { ok: true };
+      });
+      w.localStorage.clear(); w.sessionStorage.clear();
+      w.confirm = () => true;
+      const wait = () => new Promise((r) => setTimeout(r, 30));
+      const V = () => w.document.getElementById('view-admin');
+      T.state.live = false;
+      Object.assign(T.state.admin, { code: '', valid: false, checked: false, busy: false, kind: 'tasks', month: '5', edit: '' });
+      T.switchView('admin');
+      const needLive = !V().querySelector('[data-admin-login]');
+      T.state.live = true;
+      T.renderAdmin();
+      const login = V().querySelector('[data-admin-login]');
+      login.adminCode.value = 'nope'; login.requestSubmit(); await wait();
+      const deniedFirst = !T.state.admin.valid;
+      V().querySelector('[data-admin-login]').adminCode.value = 'test-only-admin'; V().querySelector('[data-admin-login]').requestSubmit(); await wait();
+      const before = T.state.data.tasks.filter((t) => t.month === '5').length;
+      V().querySelector('[data-admin-act="new"]').click();
+      const form = V().querySelector('[data-admin-form]');
+      const newId = form.id.value;
+      form.title.value = '시험용 새 업무'; form.querySelector('[name="star"]').checked = true;
+      form.requestSubmit(); await wait();
+      const added = T.state.data.tasks.find((t) => t.id === newId);
+      const save1 = calls.find((c) => c.action === 'adminSave') || {};
+      V().querySelector(`[data-admin-edit="${newId}"]`).click();
+      const f2 = V().querySelector('[data-admin-form]');
+      const idLocked = f2.id.readOnly;
+      f2.title.value = '고친 업무'; f2.requestSubmit(); await wait();
+      const edited = (T.state.data.tasks.find((t) => t.id === newId) || {}).title;
+      V().querySelector(`[data-admin-del="${newId}"]`).click(); await wait();
+      const gone = !T.state.data.tasks.some((t) => t.id === newId);
+      const inLocal = Object.keys(w.localStorage).some((k) => /test-only-admin/.test(w.localStorage.getItem(k)));
+      const inSession = Object.keys(w.sessionStorage).some((k) => /admincode/.test(k));
+      const ok = needLive && deniedFirst && T.state.admin.valid && /^m05-\d\d$/.test(newId) && added && added.star && save1.isNew === true && save1.adminCode === 'test-only-admin'
+        && T.state.data.tasks.filter((t) => t.month === '5').length === before && idLocked && edited === '고친 업무' && gone && !inLocal && inSession;
+      T.state.live = false;
+      return [ok, `연결 전 잠김 ${needLive}, 틀린 코드 막힘 ${deniedFirst}, 새 ID ${newId}, 추가 ${!!added}, 수정 ${edited}, ID 잠금 ${idLocked}, 삭제 ${gone}, 코드 저장: 브라우저 ${inLocal ? '있음' : '없음'}·이 탭 ${inSession ? '있음' : '없음'}`];
     }],
     ['사이트(14차): 반 코드를 넣으면 요청에 반 코드가 붙고, 맞으면 시트 연명부를 받아 쓰며 이름을 이 브라우저에 다시 적지 않음', async (w) => {
       const T = w.__hrTest;

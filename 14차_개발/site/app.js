@@ -4,7 +4,7 @@
   // 자동 점검(?test&offline)에서는 실제 서버에 연결하지 않는다
   const SCRIPT_URL = new URLSearchParams(location.search).has('offline') ? '' : ((window.HR_CONFIG || {}).scriptUrl || '').trim();
   const MONTHS = ['준비', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '1', '2'];
-  const VIEWS = ['month', 'year', 'grade', 'susi', 'self', 'conv', 'subj', 'forms', 'res'];
+  const VIEWS = ['month', 'year', 'grade', 'susi', 'self', 'conv', 'subj', 'forms', 'res', 'admin'];
   const CAT_COLORS = {
     '상담': '#3b6fd8', '생기부': '#8b5cd6', '수능·모의고사': '#e07a1f', '수시': '#1f9a6e', '정시': '#1a86a8',
     '면접': '#d24f7b', '출결': '#6c5ce7', '학급운영': '#7d8590', '학부모': '#c99212', '행정': '#5f6672',
@@ -143,6 +143,8 @@
     clsAuth: {},
     // 14차 생기부 자체점검: rows = { 반: { 시점: { 항목: {state, at, srv} } } }, server: 시트 저장 가능 여부
     self: { point: 'susi', rows: {}, server: null, saving: new Set() },
+    // 14차 관리자: code(이 탭에만 보관), valid(서버 확인), kind(tasks·events·months), month(업무 월), edit(고치는 항목 키 또는 '__new')
+    admin: { code: '', valid: false, checked: false, busy: false, kind: 'tasks', month: '3', edit: '' },
   };
   if (!VIEWS.includes(state.view)) state.view = 'month';
   migrateLegacy();
@@ -549,7 +551,7 @@
     // 아래 탭 바에 없는 화면을 보고 있으면 '더보기'를 켠 상태로 둔다
     const inMore = !document.querySelector(`.tabbar [data-view="${state.view}"]`);
     if (inMore) $('#moreBtn').setAttribute('aria-current', 'page'); else $('#moreBtn').removeAttribute('aria-current');
-    ({ month: renderMonth, year: renderYear, grade: renderGrade, susi: renderSusi, self: renderSelf, conv: renderConv, subj: renderSubj, forms: renderForms, res: renderRes })[state.view]();
+    ({ month: renderMonth, year: renderYear, grade: renderGrade, susi: renderSusi, self: renderSelf, conv: renderConv, subj: renderSubj, forms: renderForms, res: renderRes, admin: renderAdmin })[state.view]();
   }
 
   // 다시 그린 뒤에도 키보드 초점이 같은 단추에 머물게 한다
@@ -1589,6 +1591,239 @@
   views.self.addEventListener('change', (ev) => {
     if (!ev.target.matches('[data-self-memo]')) return;
     saveSelf('memo', ev.target.value.trim().slice(0, SELF_MEMO_MAX));
+  });
+
+  // ───────── 관리자(14차): 월별 업무·일정·월별 요약을 사이트에서 고친다
+  // 학년 코드로 시트를 연결한 뒤, 시트 「설정」 탭의 「관리자 코드」가 맞아야 한다. 관리자 코드는 이 탭(sessionStorage)에만 둔다
+  const ADMIN_CODE_KEY = `hr:v1:admincode:${BACKEND}`;
+  state.admin.code = sget(SS, ADMIN_CODE_KEY, '');
+  if (MONTHS.includes(state.month)) state.admin.month = state.month;
+  const ADMIN_KINDS = [
+    { key: 'tasks', name: '월별 업무' },
+    { key: 'events', name: '일정' },
+    { key: 'months', name: '월별 요약' },
+  ];
+  const ADMIN_TASK_MONTHS = MONTHS.concat(['매월']);
+  function adminMonthName(m) { return m === '준비' ? '학기 전(준비)' : m === '매월' ? '매월 반복' : `${m}월`; }
+  function nextTaskId(month) {
+    const prefix = month === '준비' ? 'p-' : month === '매월' ? 'r-' : `m${String(month).padStart(2, '0')}-`;
+    let n = 0;
+    state.data.tasks.forEach((t) => { if (t.id.startsWith(prefix)) n = Math.max(n, Number(t.id.slice(prefix.length)) || 0); });
+    return `${prefix}${String(n + 1).padStart(2, '0')}`;
+  }
+  function adminKeyOf(kind, x) { return kind === 'months' ? x.month : x.id; }
+
+  async function adminLogin(code, loud) {
+    const a = state.admin;
+    a.busy = true;
+    renderAdminKeep();
+    try {
+      await api('adminCheck', { adminCode: code });
+      a.code = code;
+      a.valid = true;
+      sset(SS, ADMIN_CODE_KEY, code);
+      if (loud) toast('관리자 코드를 확인했습니다.');
+    } catch (err) {
+      a.valid = false;
+      a.code = '';
+      sdel(SS, ADMIN_CODE_KEY);
+      if (loud) toast(err.message);
+    } finally {
+      a.busy = false;
+      a.checked = true;
+      renderAdminKeep();
+    }
+  }
+  function adminLogout() {
+    Object.assign(state.admin, { code: '', valid: false, edit: '' });
+    sdel(SS, ADMIN_CODE_KEY);
+    renderAdminKeep();
+  }
+
+  function adminField(label, input, hint) {
+    return `<label class="adm-f"><span>${label}</span>${input}${hint ? `<small>${hint}</small>` : ''}</label>`;
+  }
+  function adminForm(kind, x, isNew) {
+    const v = (k) => esc(x[k] == null ? '' : x[k]);
+    const keyRo = isNew ? '' : ' readonly';
+    let f = '';
+    if (kind === 'tasks') {
+      const cats = Object.keys(CAT_COLORS);
+      f = `<div class="adm-grid">
+        ${adminField('ID', `<input name="id" value="${v('id')}" required maxlength="40" pattern="[A-Za-z0-9_\\-]+"${keyRo}>`, isNew ? '자동으로 붙인 번호. 필요하면 바꿔도 됩니다' : '체크 기록과 이어져 있어 바꿀 수 없습니다')}
+        ${adminField('월', `<select name="month">${ADMIN_TASK_MONTHS.map((m) => `<option value="${m}"${m === x.month ? ' selected' : ''}>${adminMonthName(m)}</option>`).join('')}</select>`)}
+        ${adminField('분류', `<input name="cat" value="${v('cat')}" list="admCats" maxlength="200"><datalist id="admCats">${cats.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`)}
+        ${adminField('시기', `<input name="when" value="${v('when')}" maxlength="200" placeholder="예: 5월 중, 3월 말">`)}
+        ${adminField('기한', `<input name="due" type="date" value="${v('due')}">`, '지나면 「기한 지남」으로 표시')}
+        ${adminField('자료', `<input name="links" value="${esc((x.links || []).join(','))}" maxlength="200" placeholder="예: adiga,principal">`, '자료실 ID, 쉼표로 여러 개')}
+      </div>
+      ${adminField('업무', `<input name="title" value="${v('title')}" required maxlength="200">`)}
+      ${adminField('세부 내용', `<textarea name="detail" rows="4" maxlength="2000">${v('detail')}</textarea>`)}
+      ${adminField('비고', `<input name="note" value="${v('note')}" maxlength="500">`, '업무를 펼치면 아래에 작게 보입니다')}
+      <label class="adm-star"><input type="checkbox" name="star"${x.star ? ' checked' : ''}> ★ 꼭 챙길 업무</label>`;
+    } else if (kind === 'events') {
+      const types = [...new Set(state.data.events.map((e) => e.type).filter(Boolean))];
+      f = `<div class="adm-grid">
+        ${adminField('ID', `<input name="id" value="${v('id')}" required maxlength="40" pattern="[A-Za-z0-9_\\-]+"${keyRo}>`)}
+        ${adminField('시작일', `<input name="date" type="date" value="${v('date')}" required>`)}
+        ${adminField('종료일', `<input name="end" type="date" value="${v('end')}">`, '하루짜리면 비워 둡니다')}
+        ${adminField('시각', `<input name="time" type="time" value="${v('time')}">`)}
+        ${adminField('구분', `<input name="type" value="${v('type')}" list="admTypes" maxlength="200"><datalist id="admTypes">${types.map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`)}
+      </div>
+      ${adminField('일정', `<input name="title" value="${v('title')}" required maxlength="200">`)}
+      ${adminField('비고', `<input name="note" value="${v('note')}" maxlength="500">`)}
+      <label class="adm-star"><input type="checkbox" name="star"${x.star ? ' checked' : ''}> ★ 주요 일정</label>`;
+    } else {
+      f = `${adminField('월', `<input name="month" value="${v('month')}" readonly>`)}
+      ${adminField('제목', `<input name="title" value="${v('title')}" required maxlength="200">`)}
+      ${adminField('핵심', `<textarea name="focus" rows="3" maxlength="500">${v('focus')}</textarea>`)}`;
+    }
+    const busy = state.admin.busy ? ' aria-busy="true" disabled' : '';
+    return `<form class="adm-form card card-pad" data-admin-form data-new="${isNew ? 1 : 0}">
+      <p class="adm-form-t">${isNew ? '새로 추가' : '고치기'}</p>${f}
+      <p class="susi-btns"><button class="btn dark" type="submit"${busy}>시트에 저장</button><button class="btn" type="button" data-admin-act="cancel">취소</button></p>
+    </form>`;
+  }
+  function adminList(kind) {
+    const a = state.admin;
+    let list;
+    if (kind === 'tasks') list = state.data.tasks.filter((t) => t.month === a.month);
+    else if (kind === 'events') list = state.data.events;
+    else list = MONTHS.map((m) => state.data.months.find((x) => x.month === m) || { month: m, title: '', focus: '', missing: true });
+    const row = (x) => {
+      const key = adminKeyOf(kind, x);
+      if (a.edit === key) return `<li class="adm-editing">${adminForm(kind, x, !!x.missing)}</li>`;
+      let main;
+      if (kind === 'tasks') main = `<span class="adm-when">${esc(x.when)}</span><b>${x.star ? '<span class="star">★</span> ' : ''}${esc(x.title)}</b><small>${esc(x.cat)} · ${esc(x.id)}</small>`;
+      else if (kind === 'events') main = `<span class="adm-when">${esc(x.date)}${x.end ? ` ~ ${esc(x.end)}` : ''}${x.time ? ` ${esc(x.time)}` : ''}</span><b>${x.star ? '<span class="star">★</span> ' : ''}${esc(x.title)}</b><small>${esc(x.type)}${x.id ? ` · ${esc(x.id)}` : ''}</small>`;
+      else main = `<span class="adm-when">${adminMonthName(x.month)}</span><b>${x.missing ? '<span class="muted">(비어 있음)</span>' : esc(x.title)}</b><small>${esc(x.focus)}</small>`;
+      const del = kind === 'months' || (kind === 'events' && !x.id) ? '' : `<button class="btn" data-admin-del="${esc(key)}">삭제</button>`;
+      return `<li><div class="adm-main">${main}</div><div class="adm-btns"><button class="btn" data-admin-edit="${esc(key)}">${x.missing ? '쓰기' : '수정'}</button>${del}</div></li>`;
+    };
+    return `<ul class="adm-list">${list.map(row).join('') || '<li class="muted">항목이 없습니다.</li>'}</ul>`;
+  }
+  function renderAdmin() {
+    const a = state.admin;
+    const intro = head('관리', '관리자', '월별 업무, 일정, 월별 요약을 사이트에서 바로 추가·수정·삭제합니다. 고친 내용은 학년 시트에 저장되어 모든 선생님 화면에 보입니다(다른 화면은 새로고침하면 반영).');
+    let body;
+    if (!state.live && !SCRIPT_URL) body = '<p class="notice warn"><span>시트가 연결되지 않은 사이트라 고칠 수 없습니다.</span></p>';
+    else if (!state.live) body = '<p class="notice warn"><span>먼저 학년 코드로 시트를 연결해 주세요. <button class="btn dark" data-open-settings>시트 연결</button></span></p>';
+    else if (!a.valid) {
+      if (a.code && !a.checked && !a.busy) adminLogin(a.code, false);
+      body = `<form class="card card-pad adm-login" data-admin-login>
+        ${adminField('관리자 코드', `<input type="password" name="adminCode" autocomplete="off" required${a.busy ? ' disabled' : ''}>`, '시트 「설정」 탭의 「관리자 코드」 줄에 적은 값입니다. 이 탭을 닫으면 다시 넣어야 합니다.')}
+        <p class="susi-btns"><button class="btn dark" type="submit"${a.busy ? ' aria-busy="true" disabled' : ''}>확인</button></p>
+      </form>`;
+    } else {
+      const k = a.kind;
+      const monthSeg = k === 'tasks'
+        ? `<div class="seg adm-months" role="group" aria-label="월 고르기">${ADMIN_TASK_MONTHS.map((m) => `<button data-admin-month="${m}" aria-pressed="${m === a.month}">${m === '준비' ? '준비' : m === '매월' ? '매월' : `${m}월`}</button>`).join('')}</div>` : '';
+      const isNewOpen = a.edit === '__new';
+      const blank = k === 'tasks' ? { id: nextTaskId(a.month), month: a.month, cat: '', star: false, links: [] }
+        : { id: `ev-${Date.now().toString(36)}`, date: '', star: false };
+      body = `<p class="notice"><span>🔑 관리자 모드입니다. <button class="btn" data-admin-act="logout">관리자 나가기</button></span></p>
+        <div class="seg adm-kinds" role="group" aria-label="고칠 내용">${ADMIN_KINDS.map((x) => `<button data-admin-kind="${x.key}" aria-pressed="${x.key === k}">${x.name}</button>`).join('')}</div>
+        ${monthSeg}
+        ${k !== 'months' ? `<p>${isNewOpen ? '' : `<button class="btn dark" data-admin-act="new">＋ ${k === 'tasks' ? `${adminMonthName(a.month)} 업무` : '일정'} 추가</button>`}</p>` : ''}
+        ${isNewOpen ? adminForm(k, blank, true) : ''}
+        ${adminList(k)}`;
+    }
+    views.admin.innerHTML = intro + body;
+  }
+  function renderAdminKeep() { if (state.view === 'admin') keepFocus(views.admin, renderAdmin); }
+
+  function adminReadForm(form, kind) {
+    const fd = new FormData(form);
+    const item = {};
+    fd.forEach((val, key) => { item[key] = String(val).trim(); });
+    if (kind !== 'months') item.star = !!form.querySelector('[name="star"]:checked');
+    return item;
+  }
+  // 저장에 성공하면 화면의 데이터도 바로 고친다(시트를 다시 받지 않아도 되게)
+  function adminApply(kind, item, isNew) {
+    const d = state.data;
+    if (kind === 'tasks') {
+      const t = normalize({ tasks: [item] }).tasks[0];
+      const i = d.tasks.findIndex((x) => x.id === t.id);
+      if (i >= 0) d.tasks[i] = t;
+      else {
+        let at = -1;
+        d.tasks.forEach((x, j) => { if (x.month === t.month) at = j; });
+        d.tasks.splice(at >= 0 ? at + 1 : d.tasks.length, 0, t);
+      }
+    } else if (kind === 'events') {
+      const e = normalize({ events: [item] }).events[0];
+      const i = d.events.findIndex((x) => x.id === e.id);
+      if (i >= 0) d.events[i] = e; else d.events.push(e);
+      d.events.sort((a, b) => a.date.localeCompare(b.date));
+    } else {
+      const m = normalize({ months: [item] }).months[0];
+      const i = d.months.findIndex((x) => x.month === m.month);
+      if (i >= 0) d.months[i] = m; else d.months.push(m);
+    }
+  }
+  async function adminSave(kind, item, isNew) {
+    const a = state.admin;
+    if (a.busy) return false;
+    a.busy = true;
+    renderAdminKeep();
+    try {
+      const res = await api('adminSave', { kind, item, isNew, adminCode: a.code });
+      adminApply(kind, res.item || item, isNew);
+      if (kind === 'tasks') a.month = (res.item || item).month;
+      a.edit = '';
+      toast('시트에 저장했습니다.');
+      return true;
+    } catch (err) {
+      toast(`저장하지 못했습니다: ${err.message}`);
+      if (/관리자 코드/.test(err.message)) adminLogout();
+      return false;
+    } finally {
+      a.busy = false;
+      renderAdminKeep();
+    }
+  }
+  async function adminDelete(kind, key) {
+    const a = state.admin;
+    const list = kind === 'tasks' ? state.data.tasks : state.data.events;
+    const x = list.find((y) => y.id === key);
+    if (!x || a.busy) return false;
+    if (!window.confirm(`「${x.title}」(${key})을 시트에서 지웁니다. 되돌릴 수 없습니다. 계속할까요?`)) return false;
+    a.busy = true;
+    try {
+      await api('adminDelete', { kind, key, adminCode: a.code });
+      const i = list.indexOf(x);
+      if (i >= 0) list.splice(i, 1);
+      toast('지웠습니다.');
+      return true;
+    } catch (err) {
+      toast(`지우지 못했습니다: ${err.message}`);
+      return false;
+    } finally {
+      a.busy = false;
+      renderAdminKeep();
+    }
+  }
+  views.admin.addEventListener('click', (ev) => {
+    const a = state.admin;
+    const b = ev.target.closest('[data-admin-kind],[data-admin-month],[data-admin-edit],[data-admin-del],[data-admin-act]');
+    if (!b) return;
+    if (b.dataset.adminKind) { a.kind = b.dataset.adminKind; a.edit = ''; }
+    else if (b.dataset.adminMonth) { a.month = b.dataset.adminMonth; a.edit = ''; }
+    else if (b.dataset.adminEdit) a.edit = b.dataset.adminEdit;
+    else if (b.dataset.adminDel) { adminDelete(a.kind, b.dataset.adminDel); return; }
+    else if (b.dataset.adminAct === 'new') a.edit = '__new';
+    else if (b.dataset.adminAct === 'cancel') a.edit = '';
+    else if (b.dataset.adminAct === 'logout') { adminLogout(); return; }
+    renderAdminKeep();
+    const first = views.admin.querySelector('[data-admin-form] input:not([readonly]), [data-admin-form] textarea');
+    if (first && a.edit) first.focus();
+  });
+  views.admin.addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    const f = ev.target;
+    if (f.matches('[data-admin-login]')) { adminLogin(f.adminCode.value.trim(), true); return; }
+    if (f.matches('[data-admin-form]')) adminSave(state.admin.kind, adminReadForm(f, state.admin.kind), f.dataset.new === '1');
   });
 
   // ───────── 내신 9↔5 변환
@@ -3161,7 +3396,7 @@
 
   // 자동 점검용: 주소에 ?test 가 있을 때만 내부 함수를 꺼내 둔다
   if (new URLSearchParams(location.search).has('test')) {
-    window.__hrTest = { state, parseReq, parseRoster, renderSusi, setSusiStep, SUSI_STEPS, susiCsv, renderSelf, saveSelf, SELF_ITEMS, checkClassAuth, setClsCode, exportSusiCsv, evaluate, normRec, pickColumn, parseTable, pendingLocal, uploadPending, saveEntry, scope, render, chat, chatSearch, chatAsk, chatModeText, chatDirect, chatFocus, switchView };
+    window.__hrTest = { state, renderAdmin, adminSave, adminDelete, adminLogin, nextTaskId, parseReq, parseRoster, renderSusi, setSusiStep, SUSI_STEPS, susiCsv, renderSelf, saveSelf, SELF_ITEMS, checkClassAuth, setClsCode, exportSusiCsv, evaluate, normRec, pickColumn, parseTable, pendingLocal, uploadPending, saveEntry, scope, render, chat, chatSearch, chatAsk, chatModeText, chatDirect, chatFocus, switchView };
   }
   if (location.hash !== `#${state.view}`) history.replaceState(null, '', `#${state.view}`);
   render();

@@ -91,7 +91,7 @@ const MAX_RECOMMEND_ROWS = 2000;
 const REPEAT_MONTHS = ['3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '1', '2'];
 
 // 설정 탭의 '항목' 이름
-const SETTING_KEYS = { '학년도': 'year', '대입 학년도': 'admissionYear', '학교': 'school', '반 목록': 'classes', '학년 코드': 'code' };
+const SETTING_KEYS = { '학년도': 'year', '대입 학년도': 'admissionYear', '학교': 'school', '반 목록': 'classes', '학년 코드': 'code', '관리자 코드': 'adminCode' };
 
 function doGet(e) {
   try {
@@ -118,6 +118,9 @@ function doPost(e) {
     if (body.action === 'rosterSave') return json_(saveRoster_(body, settings));
     if (body.action === 'selfcheck') return json_({ ok: true, selfcheck: readSelfCheck_() });
     if (body.action === 'selfcheckSave') return json_(saveSelfCheck_(body, settings));
+    if (body.action === 'adminCheck') return json_(adminCheck_(body, settings));
+    if (body.action === 'adminSave') return json_(adminSave_(body, settings));
+    if (body.action === 'adminDelete') return json_(adminDelete_(body, settings));
     if (body.action === 'teacherData') return json_({ ok: true, resources: readResources_(true), kyojik: readRows_('kyojik'), chat: chatProvider_(), ai: aiStatus_() });
     if (body.action === 'chat') return json_(chat_(body));
     if (body.action === 'aiStatus') return json_({ ok: true, ai: aiStatus_() });
@@ -197,7 +200,7 @@ function readResources_(withPrivate) {
 }
 
 function readSettings_() {
-  const out = { year: '', admissionYear: '', school: '', classes: [], code: '', classCodes: {} };
+  const out = { year: '', admissionYear: '', school: '', classes: [], code: '', adminCode: '', classCodes: {} };
   readRows_('settings').forEach(function (row) {
     // 14차: 반 코드. 설정 탭에 항목 「반 코드 3-7」, 값 「(그 반 담임만 아는 글자)」로 한 줄씩 둔다. 밖으로 보내지 않는다
     const cm = String(row.key || '').trim().match(/^반\s*코드\s+(.+)$/);
@@ -690,6 +693,127 @@ function sameText_(a, b) {
   let diff = a.length ^ b.length;
   for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
   return diff === 0;
+}
+
+// ───────── 관리자(14차): 설정 탭 「관리자 코드」가 맞으면 사이트에서 업무·일정·월별 요약을 추가·수정·삭제한다
+// 관리자 코드는 밖으로 보내지 않는다. 학년 코드(먼저 확인)와 관리자 코드가 모두 맞아야 한다.
+// ID(업무·일정)와 월(월별 요약)은 다른 기록(업무 체크 등)과 이어지므로 수정할 때 바꾸지 않는다.
+const ADMIN_KINDS = {
+  tasks: { key: 'id', fields: ['id', 'month', 'cat', 'when', 'due', 'title', 'detail', 'star', 'links', 'note'], need: ['id', 'month', 'title'] },
+  events: { key: 'id', fields: ['id', 'date', 'end', 'time', 'title', 'type', 'star', 'note'], need: ['id', 'date', 'title'] },
+  months: { key: 'month', fields: ['month', 'title', 'focus'], need: ['month', 'title'] },
+};
+const ADMIN_MAX = { detail: 2000, focus: 500, note: 500 }; // 나머지 칸은 200자
+const ADMIN_MONTHS = ['준비', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '1', '2'];
+
+function adminDenied_(body, settings) {
+  if (!settings.adminCode) return "시트 '설정' 탭에 「관리자 코드」 줄을 먼저 만들어 주세요.";
+  if (sameText_(String(body.adminCode || ''), settings.adminCode)) return '';
+  Utilities.sleep(WRONG_CODE_DELAY_MS);
+  return '관리자 코드가 맞지 않습니다.';
+}
+function adminCheck_(body, settings) {
+  const denied = adminDenied_(body, settings);
+  return denied ? { ok: false, error: denied } : { ok: true, valid: true };
+}
+
+// 보낸 값을 칸마다 확인해 정리한다
+function adminItem_(kind, raw) {
+  const spec = ADMIN_KINDS[kind];
+  const item = {};
+  spec.fields.forEach(function (f) {
+    const v = raw ? raw[f] : '';
+    if (f === 'star') { item.star = v === true; return; }
+    const s = String(v == null ? '' : v).trim();
+    if (s.length > (ADMIN_MAX[f] || 200)) throw userError_('「' + f + '」 칸이 너무 깁니다(' + (ADMIN_MAX[f] || 200) + '자까지).');
+    item[f] = s;
+  });
+  spec.need.forEach(function (f) { if (!item[f]) throw userError_('꼭 적어야 하는 칸이 비었습니다: ' + f); });
+  if (spec.key === 'id' && !/^[A-Za-z0-9_-]{1,40}$/.test(item.id)) throw userError_('ID는 영문·숫자·-·_ 로 40자까지 씁니다(예: m05-10).');
+  ['due', 'date', 'end'].forEach(function (f) {
+    if (item[f] && !/^\d{4}-\d{2}-\d{2}$/.test(item[f])) throw userError_('날짜는 2027-05-31 처럼 씁니다.');
+  });
+  if (item.time && !/^\d{2}:\d{2}$/.test(item.time)) throw userError_('시각은 09:00 처럼 씁니다.');
+  if (kind === 'tasks' && ADMIN_MONTHS.concat(['매월']).indexOf(item.month) < 0) throw userError_('월은 준비, 3~12, 1, 2, 매월 중 하나입니다.');
+  if (kind === 'months' && ADMIN_MONTHS.indexOf(item.month) < 0) throw userError_('월은 준비, 3~12, 1, 2 중 하나입니다.');
+  return item;
+}
+
+// 키 칸 값으로 줄 번호를 찾는다(없으면 0)
+function adminFindRow_(sheet, cols, keyField, key) {
+  const last = sheet.getLastRow();
+  if (last < 2) return 0;
+  const vals = sheet.getRange(2, cols[keyField], last - 1, 1).getDisplayValues();
+  for (let i = 0; i < vals.length; i++) {
+    if (String(vals[i][0]).trim().replace(/^0?(\d{1,2})\s*월$/, '$1') === key) return i + 2;
+  }
+  return 0;
+}
+
+function adminSave_(body, settings) {
+  const denied = adminDenied_(body, settings);
+  if (denied) return { ok: false, error: denied };
+  const kind = String(body.kind || '');
+  const spec = ADMIN_KINDS[kind];
+  if (!spec) return { ok: false, error: '고칠 수 없는 종류입니다.' };
+  const item = adminItem_(kind, body.item);
+  const isNew = body.isNew === true;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    const sheet = getTab_(kind);
+    const cols = tabCols_(sheet, kind);
+    const key = item[spec.key];
+    let row = adminFindRow_(sheet, cols, spec.key, key);
+    if (isNew && row) return { ok: false, error: '같은 ' + (spec.key === 'id' ? 'ID' : '월') + '(' + key + ')가 이미 있습니다.' };
+    if (!isNew && !row) return { ok: false, error: '시트에서 ' + key + ' 줄을 찾지 못했습니다. 새로 불러온 뒤 다시 시도해 주세요.' };
+    if (isNew) {
+      // 업무는 같은 달의 마지막 줄 바로 아래에 넣어 월별 화면 순서를 지킨다. 없으면 맨 아래
+      let after = 0;
+      if (kind === 'tasks') {
+        const last = sheet.getLastRow();
+        if (last >= 2) {
+          const months = sheet.getRange(2, cols.month, last - 1, 1).getDisplayValues();
+          months.forEach(function (m, i) { if (String(m[0]).trim().replace(/^0?(\d{1,2})\s*월$/, '$1') === item.month) after = i + 2; });
+        }
+      }
+      if (after) { sheet.insertRowAfter(after); row = after + 1; } else row = sheet.getLastRow() + 1;
+    }
+    spec.fields.forEach(function (f) {
+      const cell = sheet.getRange(row, cols[f]);
+      if (f === 'star') { cell.setValue(item.star); return; }
+      // 글자 그대로 저장(숫자·날짜·수식으로 바뀌지 않게)
+      cell.setNumberFormat('@').setValue(item[f]);
+    });
+    SpreadsheetApp.flush();
+    CacheService.getScriptCache().removeAll(['public']);
+    return { ok: true, item: item };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function adminDelete_(body, settings) {
+  const denied = adminDenied_(body, settings);
+  if (denied) return { ok: false, error: denied };
+  const kind = String(body.kind || '');
+  const spec = ADMIN_KINDS[kind];
+  if (!spec) return { ok: false, error: '지울 수 없는 종류입니다.' };
+  const key = String(body.key || '').trim();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(5000);
+  try {
+    const sheet = getTab_(kind);
+    const cols = tabCols_(sheet, kind);
+    const row = adminFindRow_(sheet, cols, spec.key, key);
+    if (!row) return { ok: false, error: '시트에서 ' + key + ' 줄을 찾지 못했습니다.' };
+    sheet.deleteRow(row);
+    SpreadsheetApp.flush();
+    CacheService.getScriptCache().removeAll(['public']);
+    return { ok: true, key: key };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // ───────── 시트 정리

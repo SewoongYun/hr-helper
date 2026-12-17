@@ -1207,3 +1207,27 @@ a { color: var(--accent-ink); text-decoration-color: color-mix(in oklab, current
 .self-memo { width: 100%; font: inherit; font-size: 12.5px; padding: 5px 8px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); color: var(--ink); }
 .self-guide summary { cursor: pointer; font-weight: 700; }
 .self-guide ul { margin: 10px 0 6px; padding-left: 18px; line-height: 1.7; }
+
+/* ───────── 14차 관리자 */
+.adm-kinds, .adm-months { margin: 4px 0 12px; flex-wrap: wrap; }
+.adm-months button { padding: 6px 10px; }
+.adm-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.adm-list > li { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+.adm-list > li.adm-editing { display: block; padding: 0; border: 0; background: none; }
+.adm-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.adm-main b { font-size: 14.5px; }
+.adm-main small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.adm-when { font-size: 12px; color: var(--accent); font-weight: 700; }
+.adm-btns { display: flex; gap: 6px; flex-shrink: 0; }
+.adm-form { margin: 8px 0; }
+.adm-form-t { margin: 0 0 8px; font-weight: 800; }
+.adm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 14px; }
+.adm-f { display: flex; flex-direction: column; gap: 5px; margin: 10px 0; }
+.adm-f span { font-weight: 700; font-size: 13px; }
+.adm-f small { color: var(--muted); font-size: 11.5px; }
+.adm-f input, .adm-f select, .adm-f textarea { padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); color: var(--ink); font: inherit; font-size: 14px; }
+.adm-f input[readonly] { opacity: .6; }
+.adm-f textarea { resize: vertical; line-height: 1.5; }
+.adm-star { display: inline-flex; gap: 6px; align-items: center; margin: 6px 0; font-weight: 700; font-size: 13.5px; }
+.adm-login { max-width: 420px; }
+@media (max-width: 600px) { .adm-list > li { flex-direction: column; align-items: stretch; } .adm-btns { justify-content: flex-end; } }
